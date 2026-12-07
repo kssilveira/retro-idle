@@ -3197,7 +3197,7 @@ async function main() {
         iconStatuses.push({ url, status: r.status, bytes: buf.byteLength });
       }
       const cacheNames = await caches.keys();
-      const cache = await caches.open('retro-idle-v1');
+      const cache = await caches.open('retro-idle-v2');
       const cachedReqs = await cache.keys();
       const cachedPaths = cachedReqs.map((r) => new URL(r.url).pathname);
       return {
@@ -3227,7 +3227,7 @@ async function main() {
       assert.equal(ic.status, 200, `Icon ${ic.url} should return HTTP 200`);
       assert.ok(ic.bytes > 0, `Icon ${ic.url} should be non-empty`);
     }
-    assert.ok(pwaMeta.cacheNames.includes('retro-idle-v1'), 'Expected retro-idle-v1 cache');
+    assert.ok(pwaMeta.cacheNames.includes('retro-idle-v2'), 'Expected retro-idle-v2 cache');
     for (const expectedPath of [
       '/',
       '/index.html',
@@ -3246,7 +3246,7 @@ async function main() {
     ]) {
       assert.ok(
         pwaMeta.cachedPaths.includes(expectedPath),
-        `Expected ${expectedPath} in retro-idle-v1 cache, got ${JSON.stringify(pwaMeta.cachedPaths)}`
+        `Expected ${expectedPath} in retro-idle-v2 cache, got ${JSON.stringify(pwaMeta.cachedPaths)}`
       );
     }
 

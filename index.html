@@ -262,6 +262,27 @@
       line-height: 1.5;
     }
 
+    .app-footer {
+      margin: 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-align: center;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .app-footer a {
+      color: var(--muted);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .app-footer a:hover {
+      color: var(--text);
+    }
+
     kbd {
       background: #0f172a;
       border: 1px solid var(--border);
@@ -759,7 +780,8 @@
     body.fullscreen-mode main > #status,
     body.fullscreen-mode main > #auto-fight-status,
     body.fullscreen-mode main > #heal-center-status,
-    body.fullscreen-mode main > .legend {
+    body.fullscreen-mode main > .legend,
+    body.fullscreen-mode main > .app-footer {
       display: none !important;
     }
 
@@ -1125,6 +1147,12 @@
       Fullscreen: <kbd>F</kbd> &middot;
       Gamepad supported
     </p>
+
+    <footer class="app-footer">
+      Made by <a href="https://kaue.me" target="_blank" rel="noopener noreferrer">kaue.me</a>
+      <span aria-hidden="true">&middot;</span>
+      <a href="https://github.com/kssilveira/retro-idle" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </footer>
   </main>
 
   <script src="./vendor/binjgb/binjgb.js"></script>

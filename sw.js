@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'retro-idle-';
-const CACHE_NAME = 'retro-idle-v1';
+const CACHE_NAME = 'retro-idle-v2';
 
 const PRECACHE_ASSETS = [
   './',
