@@ -1236,6 +1236,8 @@ async function main() {
         const upRect = document.querySelector('[data-gb-btn="up"]').getBoundingClientRect();
         const aRect = document.querySelector('[data-gb-btn="a"]').getBoundingClientRect();
         const turboARect = document.querySelector('[data-gb-btn="turboA"]').getBoundingClientRect();
+        const controlsRect = document.querySelector('.controls').getBoundingClientRect();
+        const footerRect = document.querySelector('.app-footer').getBoundingClientRect();
         return {
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
@@ -1244,6 +1246,8 @@ async function main() {
           turboAWidth: turboARect.width,
           turboAHeight: turboARect.height,
           turboABottom: turboARect.bottom,
+          controlsBottom: controlsRect.bottom,
+          footerTop: footerRect.top,
           rightCenter: { x: Math.round(rightRect.left + rightRect.width / 2), y: Math.round(rightRect.top + rightRect.height / 2) },
           upCenter: { x: Math.round(upRect.left + upRect.width / 2), y: Math.round(upRect.top + upRect.height / 2) },
           aCenter: { x: Math.round(aRect.left + aRect.width / 2), y: Math.round(aRect.top + aRect.height / 2) },
@@ -1263,6 +1267,10 @@ async function main() {
     assert.ok(
       Math.max(portraitLayout.gamepadBottom, portraitLayout.turboABottom) <= 844,
       `Portrait touch gamepad must fit within 844px height (bottom=${portraitLayout.gamepadBottom})`
+    );
+    assert.ok(
+      portraitLayout.footerTop >= portraitLayout.controlsBottom - 1,
+      `Expected .app-footer below .controls in portrait (${portraitLayout.footerTop} >= ${portraitLayout.controlsBottom})`
     );
 
     const finger1Right = { x: portraitLayout.rightCenter.x, y: portraitLayout.rightCenter.y, id: 1 };
@@ -1392,6 +1400,8 @@ async function main() {
         const aRect = document.querySelector('[data-gb-btn="a"]').getBoundingClientRect();
         const startRect = document.querySelector('[data-gb-btn="start"]').getBoundingClientRect();
         const turboARect = document.querySelector('[data-gb-btn="turboA"]').getBoundingClientRect();
+        const controlsRect = document.querySelector('.controls').getBoundingClientRect();
+        const footerRect = document.querySelector('.app-footer').getBoundingClientRect();
         return {
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
@@ -1406,6 +1416,8 @@ async function main() {
           turboAWidth: turboARect.width,
           turboAHeight: turboARect.height,
           turboABottom: turboARect.bottom,
+          controlsBottom: controlsRect.bottom,
+          footerTop: footerRect.top,
         };
       })()
     `);
@@ -1434,6 +1446,10 @@ async function main() {
         landscapeLayout.turboABottom
       ) <= 390,
       `Landscape handheld controls must fit inside 390px height (${JSON.stringify(landscapeLayout)})`
+    );
+    assert.ok(
+      landscapeLayout.footerTop >= landscapeLayout.controlsBottom - 1,
+      `Expected .app-footer below .controls in landscape (${landscapeLayout.footerTop} >= ${landscapeLayout.controlsBottom})`
     );
 
     const landscapeShot = await client.send('Page.captureScreenshot', { format: 'png' });
@@ -3197,7 +3213,7 @@ async function main() {
         iconStatuses.push({ url, status: r.status, bytes: buf.byteLength });
       }
       const cacheNames = await caches.keys();
-      const cache = await caches.open('retro-idle-v2');
+      const cache = await caches.open('retro-idle-v3');
       const cachedReqs = await cache.keys();
       const cachedPaths = cachedReqs.map((r) => new URL(r.url).pathname);
       return {
@@ -3227,7 +3243,7 @@ async function main() {
       assert.equal(ic.status, 200, `Icon ${ic.url} should return HTTP 200`);
       assert.ok(ic.bytes > 0, `Icon ${ic.url} should be non-empty`);
     }
-    assert.ok(pwaMeta.cacheNames.includes('retro-idle-v2'), 'Expected retro-idle-v2 cache');
+    assert.ok(pwaMeta.cacheNames.includes('retro-idle-v3'), 'Expected retro-idle-v3 cache');
     for (const expectedPath of [
       '/',
       '/index.html',
@@ -3246,7 +3262,7 @@ async function main() {
     ]) {
       assert.ok(
         pwaMeta.cachedPaths.includes(expectedPath),
-        `Expected ${expectedPath} in retro-idle-v2 cache, got ${JSON.stringify(pwaMeta.cachedPaths)}`
+        `Expected ${expectedPath} in retro-idle-v3 cache, got ${JSON.stringify(pwaMeta.cachedPaths)}`
       );
     }
 

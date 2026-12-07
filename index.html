@@ -584,6 +584,10 @@
       order: 9;
     }
 
+    body.touch-controls-visible .app-footer {
+      order: 10;
+    }
+
     @media (max-width: 768px), (pointer: coarse) {
       body {
         padding:
@@ -642,6 +646,10 @@
 
       .legend {
         order: 9;
+      }
+
+      .app-footer {
+        order: 10;
       }
 
       .controls button,
@@ -728,7 +736,8 @@
       body.touch-controls-visible:not(.fullscreen-mode) #auto-fight-status,
       body.touch-controls-visible:not(.fullscreen-mode) #heal-center-status,
       body.touch-controls-visible:not(.fullscreen-mode) .speed-controls,
-      body.touch-controls-visible:not(.fullscreen-mode) .controls {
+      body.touch-controls-visible:not(.fullscreen-mode) .controls,
+      body.touch-controls-visible:not(.fullscreen-mode) .app-footer {
         grid-column: 1 / -1;
         order: initial;
       }
