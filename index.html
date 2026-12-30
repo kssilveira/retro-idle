@@ -1220,8 +1220,9 @@
     const DB_NAME = 'retro-idle';
     const STORE_NAME = 'kv';
     const LAST_ROM_KEY = 'lastRom';
-    const UNLOAD_KEY = 'retro-idle:unload';
+    const LEGACY_UNLOAD_KEY = 'retro-idle:unload';
     const PREFS_KEY = 'retro-idle:prefs';
+    const AUTO_SAVE_INTERVAL_MS = 10000;
 
     const CARTRIDGE_TYPES = {
       0x00: 'ROM ONLY',
@@ -1333,6 +1334,7 @@
     let hasManualSave = false;
     let isBusy = false;
     let sramFlushTimer = 0;
+    let persistenceDirty = false;
     let pipWindow = null;
     let pipUi = null;
     let isOpeningPip = false;
@@ -1453,14 +1455,6 @@
           active.blur();
         }
       }
-    }
-
-    function bytesToBase64(bytes) {
-      const chunks = [];
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
-      }
-      return btoa(chunks.join(''));
     }
 
     function base64ToBytes(b64) {
@@ -1641,23 +1635,45 @@
       }
     }
 
+    let dbPromise = null;
+    let cachedDb = null;
+
     function openDb() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, 1);
-        req.onupgradeneeded = () => {
-          if (!req.result.objectStoreNames.contains(STORE_NAME)) {
-            req.result.createObjectStore(STORE_NAME);
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
+      if (cachedDb) return Promise.resolve(cachedDb);
+      if (!dbPromise) {
+        dbPromise = new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains(STORE_NAME)) {
+              req.result.createObjectStore(STORE_NAME);
+            }
+          };
+          req.onsuccess = () => {
+            const db = req.result;
+            cachedDb = db;
+            db.onversionchange = () => {
+              db.close();
+              if (cachedDb === db) cachedDb = null;
+              dbPromise = null;
+            };
+            db.onclose = () => {
+              if (cachedDb === db) cachedDb = null;
+              dbPromise = null;
+            };
+            resolve(db);
+          };
+          req.onerror = () => {
+            dbPromise = null;
+            reject(req.error);
+          };
+        });
+      }
+      return dbPromise;
     }
 
     async function withDb(mode, fn, fallback = null) {
-      let db;
       try {
-        db = await openDb();
+        const db = await openDb();
         return await new Promise((resolve, reject) => {
           const tx = db.transaction(STORE_NAME, mode);
           let result;
@@ -1670,8 +1686,6 @@
       } catch (err) {
         console.warn('IndexedDB error:', err);
         return fallback;
-      } finally {
-        db?.close();
       }
     }
 
@@ -2727,6 +2741,7 @@
 
     function onEmulatorFrame() {
       if (!emu) return;
+      persistenceDirty = true;
       if (currentAutoFightProfile && autoFight.getState().active) {
         stepAutoFight();
         syncHealCenterStatus();
@@ -3050,7 +3065,7 @@
         } catch {}
       }
       if (document.visibilityState === 'hidden') {
-        writeUnloadSnapshot();
+        flushEmulatorPersistence({ onlyIfDirty: true });
         pipHiddenPauseTimer = setTimeout(() => {
           pipHiddenPauseTimer = 0;
           if (!isMiniPlayerOpen() && document.visibilityState === 'hidden') {
@@ -3161,6 +3176,7 @@
 
     function scheduleSramFlush() {
       if (!emu || !currentRomId || emu.sramSize === 0) return;
+      persistenceDirty = true;
       clearTimeout(sramFlushTimer);
       sramFlushTimer = setTimeout(() => {
         if (emu && currentRomId && emu.sramSize > 0) {
@@ -3169,72 +3185,87 @@
       }, 500);
     }
 
-    async function flushEmulatorPersistence() {
-      if (!emu || !currentRomId) return;
-      clearTimeout(sramFlushTimer);
-      const writes = [dbPut(`autoState:${currentRomId}`, emu.getSaveState())];
-      if (emu.sramSize > 0) {
-        writes.push(dbPut(`sram:${currentRomId}`, emu.getExtRam()));
+    function putSnapshotInTx(db, snap) {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.put(snap.state, `autoState:${snap.romId}`);
+      if (snap.sram && snap.sram.length > 0) {
+        store.put(snap.sram, `sram:${snap.romId}`);
       }
-      if (currentAutoFightProfile) {
-        const trail = autoFight.exportTrail();
-        writes.push(
-          trail ? dbPut(`pokeTrail:${currentRomId}`, trail) : dbDelete(`pokeTrail:${currentRomId}`)
-        );
+      if (snap.hasAutoFightProfile) {
+        if (snap.pokeTrail) {
+          store.put(snap.pokeTrail, `pokeTrail:${snap.romId}`);
+        } else {
+          store.delete(`pokeTrail:${snap.romId}`);
+        }
       }
-      await Promise.all(writes);
+      return tx;
     }
 
-    function writeUnloadSnapshot() {
-      if (!emu || !currentRomId) return;
+    function awaitTransaction(tx) {
+      return new Promise((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+    }
+
+    function flushEmulatorPersistence({ onlyIfDirty = false } = {}) {
+      if (!emu || !currentRomId) return Promise.resolve();
+      if (onlyIfDirty && !persistenceDirty) return Promise.resolve();
+      clearTimeout(sramFlushTimer);
+      const snap = {
+        romId: currentRomId,
+        state: emu.getSaveState(),
+        sram: emu.sramSize > 0 ? emu.getExtRam() : null,
+        hasAutoFightProfile: Boolean(currentAutoFightProfile),
+        pokeTrail: currentAutoFightProfile ? autoFight.exportTrail() : null,
+      };
+      persistenceDirty = false;
+      if (cachedDb) {
+        try {
+          const tx = putSnapshotInTx(cachedDb, snap);
+          return awaitTransaction(tx).catch((err) => {
+            persistenceDirty = true;
+            console.warn('Could not persist emulator snapshot:', err);
+          });
+        } catch (err) {
+          persistenceDirty = true;
+          console.warn('Could not start snapshot transaction:', err);
+        }
+      }
+      return openDb()
+        .then((db) => awaitTransaction(putSnapshotInTx(db, snap)))
+        .catch((err) => {
+          persistenceDirty = true;
+          console.warn('Could not persist emulator snapshot:', err);
+        });
+    }
+
+    async function migrateLegacyUnload() {
+      let raw = null;
       try {
-        const sram = emu.sramSize > 0 ? emu.getExtRam() : new Uint8Array();
-        const pokeTrail = currentAutoFightProfile ? autoFight.exportTrail() : null;
-        localStorage.setItem(
-          UNLOAD_KEY,
-          JSON.stringify({
-            romId: currentRomId,
-            state: bytesToBase64(emu.getSaveState()),
-            sram: sram.length ? bytesToBase64(sram) : '',
-            pokeTrail,
+        raw = localStorage.getItem(LEGACY_UNLOAD_KEY);
+        if (!raw) return;
+        localStorage.removeItem(LEGACY_UNLOAD_KEY);
+      } catch {
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed?.romId || !parsed?.state) return;
+        const db = await openDb();
+        await awaitTransaction(
+          putSnapshotInTx(db, {
+            romId: parsed.romId,
+            state: base64ToBytes(parsed.state),
+            sram: parsed.sram ? base64ToBytes(parsed.sram) : null,
+            hasAutoFightProfile: 'pokeTrail' in parsed,
+            pokeTrail: parsed.pokeTrail || null,
           })
         );
       } catch (err) {
-        console.warn('Could not write unload snapshot:', err);
-      }
-    }
-
-    function clearPendingUnloadFor(romId) {
-      try {
-        const raw = localStorage.getItem(UNLOAD_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (parsed?.romId === romId) {
-          localStorage.removeItem(UNLOAD_KEY);
-        }
-      } catch {
-        localStorage.removeItem(UNLOAD_KEY);
-      }
-    }
-
-    async function consumePendingUnload() {
-      try {
-        const raw = localStorage.getItem(UNLOAD_KEY);
-        if (!raw) return;
-        localStorage.removeItem(UNLOAD_KEY);
-        const parsed = JSON.parse(raw);
-        if (!parsed?.romId || !parsed?.state) return;
-        await dbPut(`autoState:${parsed.romId}`, base64ToBytes(parsed.state));
-        if (parsed.sram) {
-          await dbPut(`sram:${parsed.romId}`, base64ToBytes(parsed.sram));
-        }
-        if (parsed.pokeTrail) {
-          await dbPut(`pokeTrail:${parsed.romId}`, parsed.pokeTrail);
-        } else if ('pokeTrail' in parsed) {
-          await dbDelete(`pokeTrail:${parsed.romId}`);
-        }
-      } catch (err) {
-        console.warn('Could not restore pending unload snapshot:', err);
+        console.warn('Could not migrate legacy unload snapshot:', err);
       }
     }
 
@@ -3284,7 +3315,6 @@
         clearTouchInput();
         await flushEmulatorPersistence();
         autoFight.clearTrail();
-        await consumePendingUnload();
 
         if (emu) {
           emu.destroy();
@@ -3319,6 +3349,7 @@
             autoFight.importTrail(savedTrail);
           }
         }
+        persistenceDirty = false;
         emu.resume();
 
         if (persist) {
@@ -3401,7 +3432,7 @@
       if (sramBytes) await dbPut(`sram:${currentRomId}`, sramBytes);
       await dbDelete(`autoState:${currentRomId}`);
       await dbDelete(`pokeTrail:${currentRomId}`);
-      clearPendingUnloadFor(currentRomId);
+      persistenceDirty = false;
       emu.destroy();
       emu = await createEmulatorInstance(currentRomPlatform, currentRomBytes, sramBytes);
       emu.resume();
@@ -3446,6 +3477,7 @@
         if (currentAutoFightProfile && savedTrail) {
           autoFight.importTrail(savedTrail);
         }
+        persistenceDirty = true;
         emu.resume();
         return ' — state loaded';
       })
@@ -3820,12 +3852,13 @@
       if (autoA.getState().active) {
         stopAutoA();
       }
-      writeUnloadSnapshot();
       releaseWakeLock();
       if (emu && emu.isPlaying && !isBusy) {
         emu.pause();
         syncControls();
-        flushEmulatorPersistence();
+      }
+      if (emu && !isBusy) {
+        flushEmulatorPersistence({ onlyIfDirty: true });
       }
     }
 
@@ -3836,18 +3869,18 @@
     window.addEventListener('touchstart', resumeAudioSafely, { passive: true });
     window.addEventListener('touchend', resumeAudioSafely, { passive: true });
     window.addEventListener('pagehide', () => {
-      writeUnloadSnapshot();
+      flushEmulatorPersistence({ onlyIfDirty: true });
       if (pipWindow && !pipWindow.closed) {
         try {
           pipWindow.close();
         } catch {}
       }
     });
-    window.addEventListener('beforeunload', writeUnloadSnapshot);
+    window.addEventListener('beforeunload', () => flushEmulatorPersistence({ onlyIfDirty: true }));
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         if (isMiniPlayerOpen()) {
-          writeUnloadSnapshot();
+          flushEmulatorPersistence({ onlyIfDirty: true });
           return;
         }
         handleDocumentHidden();
@@ -3979,6 +4012,15 @@
       statusEl.textContent = `Failed to initialize emulator: ${err?.message || err}`;
       throw err;
     }
+
+    await openDb().catch(() => {});
+    await migrateLegacyUnload();
+
+    setInterval(() => {
+      if (emu?.isPlaying && !isBusy && persistenceDirty) {
+        flushEmulatorPersistence({ onlyIfDirty: true });
+      }
+    }, AUTO_SAVE_INTERVAL_MS);
 
     if (pendingLaunchHandle) {
       const handle = pendingLaunchHandle;

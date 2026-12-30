@@ -515,7 +515,7 @@ async function main() {
     await waitFor(
       async () =>
         await client.eval(
-          `!document.getElementById('import-sav-btn').disabled && window.__retroIdle.getEmulator().isPlaying && document.getElementById('status').textContent.includes('imported .sav')`
+          `!document.getElementById('import-sav-btn').disabled && window.__retroIdle.getEmulator().isPlaying && document.getElementById('status').textContent.includes('imported .sav') && window.__retroIdle.getEmulator().getExtRam()[0x2000] === 0xa5`
         ),
       8000,
       40
@@ -696,6 +696,8 @@ async function main() {
     const scxAfterResume = await client.eval(readScxExpr);
     const scxDelta = (scxAfterResume - scxBeforeClose + 10) & 0xff;
     assert.ok(scxDelta < 110, `Expected SCX to resume near ${scxBeforeClose}, got ${scxAfterResume}`);
+    const gbUnloadKey = await client.eval(`localStorage.getItem('retro-idle:unload')`);
+    assert.equal(gbUnloadKey, null, 'Binary snapshots must not be written to localStorage');
 
     await sleep(250);
     const scxAfterDelay = await client.eval(readScxExpr);
@@ -2556,6 +2558,8 @@ async function main() {
     assert.equal(gbaReload1.height, 160);
     assert.equal(gbaReload1.gbaMode, true);
     assert.equal(gbaReload1.loadDisabled, false);
+    const gbaUnloadKey = await client.eval(`localStorage.getItem('retro-idle:unload')`);
+    assert.equal(gbaUnloadKey, null, 'GBA binary snapshots must not be written to localStorage');
     await sleep(250);
     const gbaReloadFrame2 = await client.eval(
       `(() => { const emu = window.__retroIdle.getEmulator(); return emu.module._gba_read32(emu.e, 0x02000004) >>> 0; })()`
@@ -3213,7 +3217,7 @@ async function main() {
         iconStatuses.push({ url, status: r.status, bytes: buf.byteLength });
       }
       const cacheNames = await caches.keys();
-      const cache = await caches.open('retro-idle-v3');
+      const cache = await caches.open('retro-idle-v4');
       const cachedReqs = await cache.keys();
       const cachedPaths = cachedReqs.map((r) => new URL(r.url).pathname);
       return {
@@ -3243,7 +3247,7 @@ async function main() {
       assert.equal(ic.status, 200, `Icon ${ic.url} should return HTTP 200`);
       assert.ok(ic.bytes > 0, `Icon ${ic.url} should be non-empty`);
     }
-    assert.ok(pwaMeta.cacheNames.includes('retro-idle-v3'), 'Expected retro-idle-v3 cache');
+    assert.ok(pwaMeta.cacheNames.includes('retro-idle-v4'), 'Expected retro-idle-v4 cache');
     for (const expectedPath of [
       '/',
       '/index.html',
@@ -3262,7 +3266,7 @@ async function main() {
     ]) {
       assert.ok(
         pwaMeta.cachedPaths.includes(expectedPath),
-        `Expected ${expectedPath} in retro-idle-v3 cache, got ${JSON.stringify(pwaMeta.cachedPaths)}`
+        `Expected ${expectedPath} in retro-idle-v4 cache, got ${JSON.stringify(pwaMeta.cachedPaths)}`
       );
     }
 
